@@ -34,6 +34,10 @@ can
 #define APP_VERSION "1.0.0"
 
 
+#define WDT_DEVICE_NAME    "wdt"    /* 看门狗设备名称 */
+rt_uint32_t wdg_timeout = 10;       /* 溢出时间，单位：秒  <26*/
+static rt_device_t wdg_dev;    /* 看门狗设备句柄 */
+
 //#define RT_LED_THREAD_STACK_SIZE     512
 //#define RT_LED_THREAD_PRIORITY       (RT_THREAD_PRIORITY_MAX - 5)
 //static struct rt_thread LEDThread;
@@ -48,6 +52,62 @@ static char bleThread_stack[BLE_THREAD_STACK_SIZE];
 #define LED0_PIN    GET_PIN(A, 0)
 
 rt_uint8_t enableDebug = 1;
+
+
+/* 在空闲线程的回调函数里喂狗  看门狗一旦启动不能停止和关闭*/
+static void idle_hook(void)
+{
+	if(wdg_dev){
+    rt_device_control(wdg_dev, RT_DEVICE_CTRL_WDT_KEEPALIVE, NULL);
+	}
+}
+
+rt_err_t wdg_init(void)
+{
+		rt_err_t ret = RT_EOK;
+/* 根据设备名称查找看门狗设备，获取设备句柄 */
+		wdg_dev = rt_device_find(WDT_DEVICE_NAME);
+    if (!wdg_dev)
+    {
+				if(enableDebug){
+					LOG_D("find %s failed!\n", WDT_DEVICE_NAME);
+				}
+        return RT_ERROR;
+    }
+/* 初始化设备 */
+		ret = rt_device_init(wdg_dev);
+		if (ret != RT_EOK)
+		{
+			if(enableDebug){
+				LOG_D("init %s failed!\n", WDT_DEVICE_NAME);
+			}
+				return RT_ERROR;
+		}		
+		
+/* 设置看门狗溢出时间 */
+		ret = rt_device_control(wdg_dev, RT_DEVICE_CTRL_WDT_SET_TIMEOUT, &wdg_timeout);
+		if (ret != RT_EOK)
+		{
+			if(enableDebug){
+				LOG_D("set %s timeout failed!\n", WDT_DEVICE_NAME);
+			}
+				return RT_ERROR;
+		}
+/* 启动看门狗  注意：看门狗一旦启动，不能关闭 */
+    ret = rt_device_control(wdg_dev, RT_DEVICE_CTRL_WDT_START, RT_NULL);
+    if (ret != RT_EOK)
+    {
+			if(enableDebug){
+        LOG_D("start %s failed!\n", WDT_DEVICE_NAME);
+			}
+        return RT_ERROR;
+    }
+		
+/* 设置空闲线程回调函数 */
+		rt_thread_idle_sethook(idle_hook);			
+		
+		return ret;
+}
 
 
 //static void LEDThread_Entry(void* parameter)
@@ -83,7 +143,11 @@ int main(void)
 	LOG_D("The current version of APP fireware is iHomeRobot-handheld-V%s",APP_VERSION);
 	LOG_D("/****************************************************/\n");
 	}
-
+	ret = wdg_init();
+	if(ret != RT_EOK)
+	{
+		LOG_D("init %s failed!\n", WDT_DEVICE_NAME);
+	}
 // 硬件初始化
 	configBoard();	
 /* LED thread for debug*/
